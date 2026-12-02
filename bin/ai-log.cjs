@@ -2,23 +2,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    config: { type: "string" },
-    "data-dir": { type: "string" },
-    port: { type: "string" },
-    period: { type: "string" },
-    date: { type: "string" },
-    format: { type: "string" },
-    help: { type: "boolean", short: "h" },
-    version: { type: "boolean", short: "v" },
-  },
-});
-if (values.config) process.env.AI_LOG_CONFIG = path.resolve(values.config);
-if (values["data-dir"])
-  process.env.AI_LOG_DIR = path.resolve(values["data-dir"]);
-const command = positionals[0] || "help";
 const help = `Token-Diary — local AI usage and work journal
 
   ai-log init                  Write a stats-only configuration
@@ -36,6 +19,23 @@ Options: --config PATH --data-dir PATH --period day|week|month|year|total --date
 Statistics and browsing never invoke a model. Review generation uses your configured account.
 `;
 async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      config: { type: "string" },
+      "data-dir": { type: "string" },
+      port: { type: "string" },
+      period: { type: "string" },
+      date: { type: "string" },
+      format: { type: "string" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  });
+  if (values.config) process.env.AI_LOG_CONFIG = path.resolve(values.config);
+  if (values["data-dir"])
+    process.env.AI_LOG_DIR = path.resolve(values["data-dir"]);
+  const command = positionals[0] || "help";
   if (values.version) {
     console.log(require("../package.json").version);
     return;

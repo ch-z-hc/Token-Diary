@@ -225,7 +225,7 @@ let server;
       assert(!body.includes("PRIVATE_SENTINEL"));
       assert(body.includes("Token-Diary"));
       if (url === "/") assert(body.includes("ai-heatmap-days"));
-      else assert(!body.includes('class="ai-heatmap-days"'));
+      else assert(!body.includes("ai-heatmap-days"));
     }
     assert.equal((await fetch(base + "/ai/?date=2026-02-30")).status, 400);
     assert.equal((await fetch(base + "/ai/?period=nope")).status, 400);

@@ -1,7 +1,7 @@
 const fs = require("fs"),
   path = require("path"),
   crypto = require("crypto");
-const { DIR, ZERO, today, read, atomic, getDay } = require("./core.cjs");
+const { DIR, ZERO, today, read, atomic, getDay, getStatus } = require("./core.cjs");
 const KINDS = ["day", "week", "month", "year", "total"];
 const shift = (date, n) =>
   new Date(Date.parse(date + "T12:00:00Z") + n * 86400000)
@@ -167,7 +167,7 @@ function buildPeriods(index) {
 }
 function getPeriod(kind, date) {
   if (kind === "day") return getDay(date);
-  const base = getDay(date),
+  const base = getStatus(),
     range = bounds(kind, date),
     key = kind + ":" + range.id;
   const periodIndex = read(path.join(DIR, "period-index.json"), {

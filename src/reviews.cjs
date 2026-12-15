@@ -19,12 +19,57 @@ function generatedDay(entry, timezone) {
     day: "2-digit",
   }).format(new Date(entry.generatedAt));
 }
+function fingerprint(config, task) {
+  return hash([
+    "ai-log-review-2",
+    config.review.model,
+    config.review.provider,
+    config.review.command,
+    config.review.args || [],
+    task.kind,
+    task.key,
+    task.records,
+  ]);
+}
+function dailyTask(day) {
+  const records = day.activities.flatMap((a) => {
+    const items = [];
+    if (a.requestsText?.length)
+      items.push({
+        agent: a.agent,
+        project: a.project,
+        intent: a.requestsText[0].slice(0, 500),
+      });
+    if (a.results?.length)
+      items.push({
+        agent: a.agent,
+        reportedResult: a.results.at(-1).slice(0, 900),
+      });
+    return items;
+  });
+  return {
+    key: "day:" + day.date,
+    date: day.date,
+    kind: "day",
+    records,
+    sourceHash: day.sourceHash,
+  };
+}
+function currentReview(config, kind, date, day, summary) {
+  if (kind !== "day")
+    return tasks(config, { kind, date, inspect: true }).valid.has(day.key);
+  const task = dailyTask(day);
+  return task.records.length > 0 && summary.hash === fingerprint(config, task);
+}
 function tasks(
   config,
   { kind, date = today(), total = false, inspect = false } = {},
 ) {
   const index = read(path.join(DIR, "index.json"), { dates: [] });
+  // A targeted review only depends on dates and child summaries inside its bounds.
+  const range = kind && kind !== "total" ? bounds(kind, date) : null;
   const days = index.dates
+    .filter((d) => !range || (d.date >= range.from && d.date <= range.to))
     .map((d) => read(path.join(DIR, "days", d.date + ".json")))
     .sort((a, b) => a.date.localeCompare(b.date));
   const daily = read(path.join(DIR, "summaries.json"));
@@ -33,16 +78,7 @@ function tasks(
     valid = new Map();
   const add = (task, cache, end) => {
     if (!task.records.length) return;
-    task.hash = hash([
-      "ai-log-review-2",
-      config.review.model,
-      config.review.provider,
-      config.review.command,
-      config.review.args || [],
-      task.kind,
-      task.key,
-      task.records,
-    ]);
+    task.hash = fingerprint(config, task);
     const entry = cache[task.date];
     if (entry?.hash === task.hash) valid.set(task.key, entry);
     const selected =
@@ -60,39 +96,14 @@ function tasks(
         records.push(task);
     }
   };
-  for (const day of days) {
-    const excerpts = day.activities.flatMap((a) => {
-      const items = [];
-      if (a.requestsText?.length)
-        items.push({
-          agent: a.agent,
-          project: a.project,
-          intent: a.requestsText[0].slice(0, 500),
-        });
-      if (a.results?.length)
-        items.push({
-          agent: a.agent,
-          reportedResult: a.results.at(-1).slice(0, 900),
-        });
-      return items;
-    });
-    add(
-      {
-        key: "day:" + day.date,
-        date: day.date,
-        kind: "day",
-        records: excerpts,
-        sourceHash: day.sourceHash,
-      },
-      daily,
-      day.date,
-    );
-  }
+  for (const day of days) add(dailyTask(day), daily, day.date);
   const manifest = read(path.join(DIR, "period-index.json"), { periods: [] });
   // Validate smaller scopes first; parent fingerprints include the actual child text.
   for (const scope of ["week", "month", "year", "total"]) {
     for (const period of manifest.periods
-      .filter((p) => p.kind === scope)
+      .filter((p) =>
+        p.kind === scope && (!range || (p.from >= range.from && p.to <= range.to)),
+      )
       .sort((a, b) => a.from.localeCompare(b.from))) {
       const selected = days.filter(
         (d) =>
@@ -413,4 +424,4 @@ async function review(options = {}, config = load(), generator = invoke) {
     return { saved, failed, remaining: tasks(config, options).length };
   });
 }
-module.exports = { tasks, review, invoke, generatedDay, instructions, payload };
+module.exports = { tasks, review, currentReview, invoke, generatedDay, instructions, payload };

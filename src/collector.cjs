@@ -218,7 +218,7 @@ function run(source, config) {
     });
   });
 }
-async function collect(config = load(), { only } = {}) {
+async function collect(config = load(), { only, requireSuccess = false } = {}) {
   return withLock(path.join(DIR, "collect.lock"), async () => {
     const previous = read(path.join(DIR, "sources.json"));
     const states = Object.fromEntries(
@@ -248,6 +248,9 @@ async function collect(config = load(), { only } = {}) {
           coverageTo: data.coverageTo,
         };
       } catch (e) {
+        // Explicit import validates once, under the lock. Leave the previous
+        // snapshot and sync status untouched if the new export is invalid.
+        if (requireSuccess) throw e;
         states[source.id] = {
           ...states[source.id],
           name: source.name || source.id,

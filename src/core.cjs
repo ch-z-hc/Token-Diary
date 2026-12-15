@@ -237,8 +237,14 @@ function build() {
   require("./periods.cjs").buildPeriods(result);
   return result;
 }
+function getStatus() {
+  return {
+    index: read(path.join(DIR, "index.json"), { dates: [], sources: {} }),
+    heartbeat: read(path.join(DIR, "heartbeat.json")),
+  };
+}
 function getDay(date) {
-  const index = read(path.join(DIR, "index.json"), { dates: [], sources: {} });
+  const { index, heartbeat } = getStatus();
   const known = index.dates.some((day) => day.date === date);
   const empty = {
     date,
@@ -258,7 +264,7 @@ function getDay(date) {
       ? { ...summary, stale: summary.sourceHash !== d.sourceHash }
       : null,
     worker: read(path.join(DIR, "state.json")),
-    heartbeat: read(path.join(DIR, "heartbeat.json")),
+    heartbeat,
   };
 }
-module.exports = { DIR, ZERO, today, read, atomic, aggregate, build, getDay };
+module.exports = { DIR, ZERO, today, read, atomic, aggregate, build, getDay, getStatus };

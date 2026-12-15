@@ -93,6 +93,28 @@ const mock = async (task) => {
     assert.equal(calls.length, before);
     assert.equal(tasks(config).length, 0);
     console.log("PASS unchanged cache reused with zero model calls");
+    const view = require("../src/view.cjs");
+    const outside = path.join(root, "days", today() + ".json");
+    fs.writeFileSync(outside, "unreadable unrelated record");
+    try {
+      for (const kind of ["day", "week", "month", "year"]) {
+        const html = view.render("2024-02-28", "", "", kind);
+        assert.match(html, new RegExp("Summary " + kind + ":"));
+        assert.doesNotMatch(html, /Review pending/);
+      }
+    } finally {
+      atomic(outside, days[today()]);
+    }
+    const changed = structuredClone(config);
+    changed.review.model = "different-model";
+    atomic(process.env.AI_LOG_CONFIG, changed);
+    try {
+      assert.match(view.render("2024-02-28", "", ""), /Review pending/);
+    } finally {
+      atomic(process.env.AI_LOG_CONFIG, config);
+    }
+    assert.equal(calls.length, before);
+    console.log("PASS browsing validates the requested review and skips unrelated days");
     // Total uses ended days and never reads today's raw excerpts.
     let total = await review({ kind: "total", total: true }, config, mock);
     assert(total.saved.includes("total:all"));
@@ -111,6 +133,8 @@ const mock = async (task) => {
     rebuild();
     assert.equal(tasks(config).filter((t) => t.kind === "day").length, 0); // already generated today
     assert(!tasks(config, { inspect: true }).valid.has("day:2024-02-28"));
+    for (const kind of ["day", "week", "month", "year"])
+      assert.match(view.render("2024-02-28", "", "", kind), /Review pending/);
     entries["2024-02-28"].generatedAt = shift(today(), -1) + "T00:00:00Z";
     atomic(path.join(root, "summaries.json"), entries);
     await review({}, config, mock);

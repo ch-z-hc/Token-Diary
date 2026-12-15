@@ -91,15 +91,13 @@ async function main() {
       const old = config.sources.find((s) => s.id === source.id);
       if (old && old.type !== "chatgpt")
         throw new Error("Source ID chatgpt is already in use");
-      await require("../src/collector.cjs").run(source, config); // Validate before changing configuration.
       config.sources = config.sources
         .filter((s) => s.id !== source.id)
         .concat(source);
       const result = await require("../src/collector.cjs").collect(config, {
         only: source.id,
+        requireSuccess: true,
       });
-      if (result.sources.chatgpt.status === "error")
-        throw new Error("ChatGPT import failed");
       let raw = {};
       try {
         raw = JSON.parse(fs.readFileSync(configPath(), "utf8"));

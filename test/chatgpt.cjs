@@ -381,10 +381,10 @@ function zip(entries) {
       captureText: false,
     };
     fs.writeFileSync(process.env.AI_LOG_CONFIG, JSON.stringify(config));
-    const run = () =>
+    const run = (file = archive) =>
       spawnSync(
         process.execPath,
-        ["bin/ai-log.cjs", "import-chatgpt", archive],
+        ["bin/ai-log.cjs", "import-chatgpt", file],
         { cwd: path.join(__dirname, ".."), env: process.env, encoding: "utf8" },
       );
     let cli = run();
@@ -393,6 +393,17 @@ function zip(entries) {
     cli = run();
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual(read(path.join(DIR, "index.json")).dates, first.dates);
+    const invalid = path.join(root, "invalid-export.json");
+    fs.writeFileSync(invalid, "{}");
+    const files = [
+      process.env.AI_LOG_CONFIG,
+      ...["sources.json", "index.json", "chatgpt.json.gz"].map((f) => path.join(DIR, f)),
+    ];
+    const prior = files.map((f) => fs.readFileSync(f));
+    assert.notEqual(run(invalid).status, 0);
+    assert.deepEqual(files.map((f) => fs.readFileSync(f)), prior);
+    assert(!fs.existsSync(path.join(DIR, "collect.lock")));
+    console.log("PASS invalid replacement leaves settings, status and previous export intact");
     assert.equal(read(path.join(DIR, "days", "2024-02-29.json")).messages, 1);
     assert.equal(
       JSON.parse(fs.readFileSync(process.env.AI_LOG_CONFIG)).sources.at(-1)

@@ -7,6 +7,7 @@
 归一化后的 **total = input + output**。缓存读写属于输入，reasoning 属于输出，均不能再次加到 total。
 
 - Codex：优先逐请求 `token_usage_record`，旧 `token_count` 按累计差值。重复计数快照忽略，首个继承计数有 last usage 时只计 last usage。现代逐请求和旧计数并存时，同时检查响应 usage、时间与累计签名，防止累计值漂移造成重复。
+- Codex 子代理沿用日志首条 `session_meta` 的会话 ID 和工作目录。遇到嵌入的父会话头时，跳过 `subagent_history_start_ordinal` 之前的父会话记录。只有一个会话头的旧日志保留原有记录。下次采集会重新解析已有的 Codex 日志。
 - Claude：input = uncached + cache read + cache creation。重复 streaming blocks 保留较完整 usage。同次响应的 message / UUID / request 别名用于与导入记录去重。
 - Pi / Oh My Pi：input 加 cacheRead / cacheWrite，output 已含 reasoning。
 - OpenCode：input 需加 cache read / write，output 需加 reasoning。

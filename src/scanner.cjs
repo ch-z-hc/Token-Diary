@@ -133,7 +133,10 @@ async function parseFile(
     modernSignatures = new Set(),
     modernCalls = [],
     messageMap = new Map();
-  let malformed = 0;
+  let malformed = 0,
+    historyStart = null,
+    replayUntil = 0,
+    ordinal = -1;
   for await (const line of await jsonlines(file)) {
     let r;
     try {
@@ -145,11 +148,26 @@ async function parseFile(
     const p = r.payload || {},
       m = r.message || {},
       ts = r.timestamp;
+    if (agent === "Codex") {
+      ordinal = Number.isSafeInteger(r.ordinal) ? r.ordinal : ordinal + 1;
+      // A fork embeds a second header and a replay of its parent. Legacy
+      // single-header files can have a boundary at EOF and no replay.
+      if (r.type === "session_meta") {
+        if (historyStart !== null) {
+          replayUntil = historyStart;
+          continue;
+        }
+        historyStart = Number.isSafeInteger(p.subagent_history_start_ordinal)
+          ? p.subagent_history_start_ordinal
+          : 0;
+      }
+      if (ordinal < replayUntil) continue;
+    }
     if (r.type === "session_meta") {
       sid = p.id || p.session_id || sid;
       cwd = p.cwd || "";
     }
-    if (r.type === "session") {
+    if (r.type === "session" && historyStart === null) {
       sid = r.id || sid;
       cwd = r.cwd || "";
     }
@@ -209,7 +227,9 @@ async function parseFile(
       if (
         r.type === "response_item" &&
         p.type === "message" &&
-        ["user", "assistant"].includes(p.role)
+        ["user", "assistant"].includes(p.role) &&
+        !["analysis", "reasoning"].includes(p.channel) &&
+        (!p.recipient || p.recipient === "all")
       ) {
         const text = includeText ? clean(textOf(p.content)) : "";
         if (text) messages.push({ ts, day: day(ts), role: p.role, text });
@@ -359,11 +379,16 @@ async function scan(
       try {
         const st = fs.statSync(file),
           key = hash(file),
-          cache = path.join(cacheDir, key + ".json");
+          cache = path.join(cacheDir, key + ".json"),
+          version = agent === "Codex" ? 11 : 10;
         let data;
         try {
           const c = JSON.parse(fs.readFileSync(cache));
-          if (c.version === 10 && c.size === st.size && c.mtime === st.mtimeMs)
+          if (
+            c.version === version &&
+            c.size === st.size &&
+            c.mtime === st.mtimeMs
+          )
             data = c.data;
         } catch {}
         if (!data) {
@@ -372,7 +397,7 @@ async function scan(
           fs.writeFileSync(
             tmp,
             JSON.stringify({
-              version: 10,
+              version,
               size: st.size,
               mtime: st.mtimeMs,
               data,

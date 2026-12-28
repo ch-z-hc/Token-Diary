@@ -118,6 +118,94 @@ let server;
     console.log(
       "PASS Python WSL fallback enforces the same privacy and day boundary",
     );
+    const forkHome = path.join(root, "fork-home");
+    const archive = path.join(forkHome, ".codex", "archived_sessions");
+    fs.mkdirSync(archive, { recursive: true });
+    const fork = path.join(archive, "fork.jsonl");
+    const child = {
+      type: "session_meta",
+      payload: {
+        id: "child",
+        cwd: "/demo/subtask",
+        forked_from_id: "parent",
+        subagent_history_start_ordinal: 6,
+      },
+    };
+    const reply = {
+      timestamp: ts,
+      type: "response_item",
+      payload: { type: "message", role: "assistant", content: "Child reply" },
+    };
+    const counter = {
+      timestamp: ts,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: { total_token_usage: { input_tokens: 12 } },
+      },
+    };
+    fs.writeFileSync(
+      fork,
+      [
+        child,
+        { type: "session_meta", payload: { id: "parent", cwd: "/demo/main" } },
+        message,
+        counter,
+        { ...reply, ordinal: 6 },
+        {
+          ...reply,
+          payload: { ...reply.payload, channel: "analysis", content: "Hidden" },
+        },
+        counter,
+      ]
+        .map(JSON.stringify)
+        .join("\n"),
+    );
+    for (const captureText of [true, false]) {
+      const js = await scan(forkHome, { includeText: captureText });
+      const result = spawnSync(process.env.PYTHON || "python3", ["-"], {
+        input: scriptFor(
+          { type: "wsl", home: forkHome },
+          { ...config, captureText },
+        ),
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const wsl = JSON.parse(
+        zlib.gunzipSync(Buffer.from(result.stdout.trim(), "base64")),
+      );
+      for (const data of [js, wsl]) {
+        assert.deepEqual(
+          data.events.map((e) => [e.session, e.input]),
+          [["child", 12]],
+        );
+        assert.deepEqual(
+          data.sessions,
+          captureText
+            ? [
+                {
+                  id: "child",
+                  agent: "Codex",
+                  day: "2026-01-02",
+                  project: "subtask",
+                  requests: [],
+                  results: ["Child reply"],
+                },
+              ]
+            : [],
+        );
+      }
+    }
+    fs.writeFileSync(
+      fork,
+      [child, reply, counter].map(JSON.stringify).join("\n"),
+    );
+    const legacy = await parseFile(fork, "Codex", { includeText: true });
+    assert.equal(legacy.events[0].session, "child");
+    assert.deepEqual(legacy.sessions[0].results, ["Child reply"]);
+    console.log(
+      "PASS Codex child ownership, inherited history and legacy single headers",
+    );
     let index = await collect(config);
     assert.equal(index.dates[0].total, 110);
     assert.equal(index.sources.fixture.status, "ok");

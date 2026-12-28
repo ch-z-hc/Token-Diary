@@ -24,6 +24,7 @@ def ignorable_line(line):
     return not line.strip() or bool(re.search(r'"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"task_started"\s*[,}]',line)) and not re.search(r'token_usage_record|token_count|"usage"\s*:',line)
 def parse(file,include_text=None):
     if include_text is None:include_text=SETTINGS.get("captureText",False)
+    history_start=None;replay_until=0;ordinal=-1
     sid=file.stem;model='unknown';cwd='';events=[];counters=[];modern=set();modern_calls=[];prev=None;messages=[];malformed=0
     if file.suffix=='.zst':
         raw=file.read_bytes();lib=ctypes.CDLL('libzstd.so.1')
@@ -46,7 +47,17 @@ def parse(file,include_text=None):
                 if not ignorable_line(line):malformed+=1
                 continue
             p=r.get('payload') or {};ts=r.get('timestamp');typ=r.get('type')
-            if typ=='session_meta':sid=p.get('id') or p.get('session_id') or sid;cwd=p.get('cwd','')
+            ordinal=r['ordinal'] if type(r.get('ordinal')) is int else ordinal+1
+            # Only a nested header starts a parent replay. Legacy single-header
+            # sessions can have a boundary at EOF and still contain their own work.
+            if typ=='session_meta':
+                if history_start is not None:
+                    replay_until=history_start
+                    continue
+                start=p.get('subagent_history_start_ordinal')
+                history_start=start if type(start) is int else 0
+                sid=p.get('id') or p.get('session_id') or sid;cwd=p.get('cwd','')
+            if ordinal<replay_until:continue
             if typ=='turn_context':model=p.get('model',model)
             if typ=='token_usage_record' and p.get('usage'):
                 u=usage(p['usage']);modern_calls.append((datetime.datetime.fromisoformat(ts.replace('Z','+00:00')),sig(u)));modern.add(sig(usage(p.get('thread_token_usage') or {})))
@@ -58,7 +69,7 @@ def parse(file,include_text=None):
                     u=last if prev is None and last else {k:max(0,total[k]-(prev or {}).get(k,0)) for k in total}
                     counters.append(dict(id='counter:'+digest([ts,s]),ts=ts,day=day(ts),agent='Codex',session=sid,model=model,signature=s,lastSignature=sig(last) if last else None,**u));prev=total
             text='';role=''
-            if typ=='response_item' and p.get('type')=='message' and p.get('role') in ['user','assistant']:
+            if typ=='response_item' and p.get('type')=='message' and p.get('role') in ['user','assistant'] and p.get('channel') not in ['analysis','reasoning'] and p.get('recipient') in [None,'all']:
                 c=p.get('content') or [];text=c if isinstance(c,str) else '\n'.join(x.get('text','') for x in c if x.get('type') in ['text','input_text','output_text']);role=p['role']
             if typ=='event_msg' and p.get('type') in ['user_message','task_complete']:text=p.get('message') or p.get('last_agent_message') or '';role='user' if p['type']=='user_message' else 'assistant'
             text=clean(text) if include_text else ""

@@ -1,20 +1,38 @@
 # Review 机制
 
-统计与浏览不需要模型。`captureText=true` 仅允许捕获摘录，`review.enabled=true` 才允许生成；两项都明确开启才能调用模型。
+统计与浏览不调用模型。只有同时开启 `captureText` 和 `review.enabled` 才能生成回顾。配置和首次采集见[使用指南](guide.md#可选-review)。
 
-日回顾依据当日任务摘录；周 / 月只读取有效日回顾；年优先读取有效月回顾；Total 优先有效年、月，然后日回顾。父回顾的指纹包含实际子摘要、周期和模型配置。任一有任务文本的日期缺少有效摘要时，父回顾等待，不把部分材料当完整周期。统计数值变化不单独使回顾失效。
+## 选择日期与周期
 
-日、周、月、年都在其自然周期结束后生成，按配置时区判断；Total 排除尚未结束的当天，没有自然结束点，只能显式 `ai-log review --period total`。同一个周期在同一自然日最多生成一次，未变时不调用。为了避免历史补全突发消耗，默认每次命令最多 5 次、每天最多 20 次调用尝试。失败后延迟 30 分钟再重试。`review-runs.json` 记录尝试数，即使失败没有返回 usage 也占调用次数限制。
+```sh
+ai-log review
+ai-log review --period day --date 2026-01-02
+ai-log review --period week --date 2026-01-02
+ai-log review --period total
+```
 
-单次模型输入受 `maxInputChars` 限制，默认 24000 个 JavaScript 字符。超限项暂停、保持旧结果，不调用模型也不静默截断。它不是精确 token 计数；摘要可能遗漏细节，所以长周期回顾不能替代原始日志核对。未来可增加多段增量压缩；当前超限应保留明确失败状态。
+不指定周期时，依次处理已结束的日、周、月、年。指定 `--period day|week|month|year` 时只处理 `--date` 所在的周期，默认日期为今天。补历史回顾时先生成依赖的子回顾。Total 只手动生成，按配置时区统计到昨天。
 
-生成后再次计算输入指纹，源材料改变则不能覆盖缓存。失败保留旧版。网页只读已有结果和状态；任何生成都由 CLI / watch 执行。
+| 周期 | 发送给模型的材料 |
+| --- | --- |
+| 日 | 当天各会话的首条请求摘录和末条回复摘录，分别最多 500 和 900 个 UTF-16 码元 |
+| 周、月 | 日回顾 |
+| 年 | 优先用月回顾，不足的部分用日回顾 |
+| Total | 依次选用年、月、日回顾覆盖已结束日期 |
+
+有摘录的日期缺少有效回顾时，上级回顾等待。生成前后都校验材料和模型配置的指纹。材料未变时复用缓存，生成中材料变化则保留旧结果。每个周期在同一自然日最多成功更新一次。
+
+## 调用限制
+
+- 默认每次运行最多尝试 5 次，每天最多 20 次。失败也计入 `review-runs.json`，此次运行停止，日回顾或长周期回顾的相应队列暂停 30 分钟。
+- `maxInputChars` 默认 24000，按指令和任务 JSON 的 UTF-16 码元数计算。超过上限不会调用模型，也不会截断任务继续生成。已有结果保留。
+- 每个命令的超时为 10 分钟，标准输出上限为 2097152 个 UTF-16 码元。超时或收到退出信号时尝试结束进程组，Windows 使用 `taskkill`。临时文件写在 `dataDir/jobs` 下，调用结束后清理。
 
 ## 模型提供器
 
-内置 `codex` 提供器从 PATH 或配置的命令启动已有 CLI，以 ephemeral、read-only、禁用工具与 apps 的模式生成 schema 输出。使用现有登录，不读取、复制或提交认证文件。不同 Codex CLI 版本的参数可能不同，若不兼容应报告错误，不自动放开工具或切换模型。内置参数来自最初部署使用的 CLI；真实模型调用不属于自动测试。
+内置 `codex` 提供器使用已登录的 CLI，以临时会话、只读沙箱和受限工具生成符合指定结构的结果。CLI 参数不兼容时报告错误，不自动切换模型或放开工具。
 
-也可以使用 `command` 提供器：
+也可在配置中指定受信任的本地命令。不要在参数里放密钥，凭据由命令自行读取。
 
 ```json
 {
@@ -29,28 +47,24 @@
 }
 ```
 
-命令接收一份 stdin JSON：
+标准输入为一份 JSON。下面是日回顾示例，长周期的 `records` 则由 `key` 和 `summary` 组成。
 
 ```json
 {
   "key": "day:2026-01-02",
   "kind": "day",
   "instructions": "...journal rules...",
-  "records": [{ "agent": "Example", "intent": "Build a search form" }]
+  "records": [{ "agent": "Example", "project": "demo", "intent": "Build a search form" }]
 }
 ```
 
-stdout 只能返回一份 JSON：
+标准输出只能包含一份 JSON。`text` 必须为非空字符串，最多 6000 个 UTF-16 码元。
 
 ```json
 {
-  "text": "The session discussed a search form and reported completion of validation.",
+  "text": "The session discussed a search form.",
   "usage": { "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 30 }
 }
 ```
 
-usage 可省略，此时账本标记未知，不视为零费用。令牌字段约定 input 包含 cached，output 包含 reasoning。命令配置是受信任的本地代码执行入口，请勿使用不可信配置或把密钥放进命令行参数；凭据由提供器自身从适当的环境或凭据存储读取。
-
-命令最多运行 10 分钟，输出最多 2 MiB。超时或收到退出信号时停止进程组；Windows 通过 taskkill 结束进程树。临时 schema / 输出在 dataDir/jobs 下，完成或失败后清理，不保存模型完整 stdout 或 stderr。
-
-`generation-usage.json` 只记录返回结果可解析时的 usage。已消耗但未返回 usage 的调用仍可能计费，账本不能替代服务商账单。
+`usage` 可省略，账本会标记用量未知。输入包含缓存，输出包含推理。返回的用量写入 `generation-usage.json`，下次采集重建索引时计入总量。即使没有返回用量，调用也可能产生费用。

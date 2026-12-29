@@ -69,9 +69,10 @@ function createServer(config = load()) {
         }
         const index = read(path.join(DIR, "index.json"), { dates: [] });
         const total = index.dates.reduce((sum, day) => sum + day.total, 0);
+        const measured = index.dates.some((day) => day.requests || day.total);
         body =
           '<p class="intro">AI usage, and what you did each day</p><div class="home-total">' +
-          total.toLocaleString("en-US") +
+          (measured ? total.toLocaleString("en-US") : "—") +
           "<small>recorded tokens · " +
           esc(config.timezone) +
           " · 00:00</small></div>" +
@@ -81,7 +82,7 @@ function createServer(config = load()) {
           '">Daily journal →</a><a href="/ai/?period=total">Total →</a></nav>' +
           (index.dates.length
             ? ""
-            : '<p class="intro hint">No records. Run ai-log collect or try ai-log demo.</p>');
+            : '<p class="intro hint">No records. Run <code>ai-log collect</code> to load usage.</p>');
       } else if (url.pathname === "/ai/status/") body = view.renderStatus();
       else if (url.pathname === "/ai/") {
         const kind = url.searchParams.get("period") || "day";

@@ -372,6 +372,16 @@ let server;
       const body = await (await fetch(base + "/ai/?period=" + kind + "&date=2026-01-02")).text();
       assert(!body.includes("REMOVED_"));
     }
+    const noData = await (await fetch(base + "/ai/?date=2026-01-02")).text();
+    assert.match(noData, /No records for this day/);
+    assert(!noData.includes('class="ai-metrics"'));
+    const noTotal = await (await fetch(base + "/ai/?period=total")).text();
+    assert.match(noTotal, /No records/);
+    assert(!noTotal.includes('class="ai-metrics"'));
+    const noHistory = await (await fetch(base + "/")).text();
+    assert(noHistory.includes("ai-log collect"));
+    assert(!noHistory.includes("ai-log demo"));
+    assert(!noHistory.includes('class="home-total">0<'));
     const removedExport = spawnSync(process.execPath, ["bin/ai-log.cjs", "export"], {
       cwd: path.join(__dirname, ".."), encoding: "utf8",
     });
@@ -379,6 +389,38 @@ let server;
     assert.deepEqual(JSON.parse(removedExport.stdout).summaries, {});
     assert.equal(JSON.parse(removedExport.stdout).dates.length, 0);
     console.log("PASS removed sources invalidate daily/period views and exported reviews");
+
+    // Unknown token usage must stay distinct from a recorded zero.
+    const savedIndex = path.join(DIR, "index.json");
+    const imported = {
+      dates: [{ date: "2026-01-02", messages: 2, requests: 0, total: 0 }],
+      sources: {
+        sample: {
+          name: "Laptop",
+          status: "partial",
+          errors: [{ count: 1 }],
+          inventory: [
+            { agent: "Inactive", status: "unavailable", events: 0 },
+            { agent: "Unknown", status: "not-found", events: 0 },
+            { agent: "Broken", status: "partial", events: 0 },
+            { agent: "Active", status: "collected", events: 1 },
+          ],
+        },
+      },
+    };
+    atomic(savedIndex, imported);
+    const onlyChat = await (await fetch(base + "/")).text();
+    assert(onlyChat.includes('class="home-total">—<'));
+    assert(onlyChat.includes("2 chat messages"));
+    imported.dates[0].requests = 1;
+    atomic(savedIndex, imported);
+    assert((await (await fetch(base + "/")).text()).includes('class="home-total">0<'));
+    const page = await (await fetch(base + "/ai/status/")).text();
+    assert(!page.includes("Inactive") && !page.includes("Unknown"));
+    assert(page.includes("1 unreadable record skipped"));
+    assert(page.includes("Broken · Partially available"));
+    assert(page.includes("Active · Collected · 1 record<"));
+    console.log("PASS useful status rows and separate empty, unknown and zero usage states");
 
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));

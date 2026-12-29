@@ -23,9 +23,7 @@ const status = (s) =>
     partial: "Partially available",
     error: "Collection failed",
     collected: "Collected",
-    "not-found": "No records",
-    unavailable: "No usage records",
-  })[s] || s;
+  })[s] || esc(s);
 const LABELS = {
   day: "Daily",
   week: "Weekly",
@@ -210,14 +208,19 @@ function render(date, picker, script, kind = "day") {
     : kind === "total"
       ? d.coverageFrom
         ? d.coverageFrom + " — " + d.coverageTo
-        : "No records"
+        : ""
       : d.from + " — " + (d.to > today() ? today() : d.to);
   const unit = { week: "week", month: "month", year: "year" }[kind];
   const nav =
     kind === "total"
       ? ""
       : `<nav class="ai-day-nav" aria-label="Date navigation">${previous ? `<a href="${urlAttr(url(previous.from, kind))}">← ${daily ? previous.id : "Previous " + unit}</a>` : "<span></span>"}<a href="${urlAttr(url(today(), kind))}">${daily ? "Today" : kind === "year" ? "This year" : "This " + unit}</a>${next ? `<a href="${urlAttr(url(next.from, kind))}">${daily ? next.id : "Next " + unit} →</a>` : "<span></span>"}</nav>`;
-  return `<style>${CSS}</style><div class="ai-log" lang="en">${periodNav(date, kind)}${kind === "total" ? "" : `<form class="summary-picker ai-picker" method="get" action="/ai/"><label class="sr-only" for="ai-date">Choose a ${daily ? "Day" : { week: "Week", month: "Month", year: "Year" }[kind]}</label>${daily ? "" : `<input type="hidden" name="period" value="${kind}">`}<div class="summary-controls">${picker}<button type="submit">View</button></div></form>`}${nav}${range ? `<p class="ai-range">${range}</p>` : ""}
+  const controls = `<style>${CSS}</style><div class="ai-log" lang="en">${periodNav(date, kind)}${kind === "total" ? "" : `<form class="summary-picker ai-picker" method="get" action="/ai/"><label class="sr-only" for="ai-date">Choose a ${daily ? "Day" : { week: "Week", month: "Month", year: "Year" }[kind]}</label>${daily ? "" : `<input type="hidden" name="period" value="${kind}">`}<div class="summary-controls">${picker}<button type="submit">View</button></div></form>`}${nav}${range ? `<p class="ai-range">${range}</p>` : ""}`;
+  if (!d.requests && !d.messages && !d.total && !summary) {
+    const label = kind === "total" ? "No records" : "No records for this " + kind;
+    return `${controls}<p class="intro hint">${label}</p></div>`;
+  }
+  return `${controls}
  ${stats(d, daily)}
  <section class="ai-section"><h3>${LABELS[kind]} Review</h3>${state ? `<p class="ai-state" role="status">${state}</p>` : ""}<div class="ai-review">${summaryHTML}</div></section>
  ${d.total || d.messages ? `<section class="ai-section">${table("Agent", d.agents)}${table("Device", d.devices)}${table("Model", d.models)}</section><section class="ai-section"><details><summary>Session topics · ${visibleActivities.length < d.sessionCount ? visibleActivities.length + " / " : ""}${d.sessionCount}</summary><ul class="ai-topics">${topics}</ul></details></section>` : ""}
@@ -248,27 +251,34 @@ function renderStatus() {
         })
       : "Not synced yet";
   return `<style>${CSS}</style><div class="ai-log" lang="en"><section class="ai-section ai-sync"><h3>Collection status</h3><p class="ai-state" role="status">${stale ? "Collection paused" : bad ? "Some sources are out of date" : "Synced"}</p>${sources
-    .map(
-      (s) =>
-        `<div class="ai-source"><p><strong>${esc(s.name)}</strong><span>${status(s.status)}</span></p><small>Last synced: ${time(s.lastSuccess)}</small>${s.imported ? `<p class="hint">Export snapshot · Through ${esc(s.coverageTo || "Unknown")}</p>` : ""}${s.errors?.length ? `<p class="hint">${s.errors.reduce((n, e) => n + (e.count || 1), 0)} unreadable records skipped</p>` : ""}<ul>${(
-          s.inventory || []
+    .map((s) => {
+      const skipped = (s.errors || []).reduce((n, e) => n + (e.count || 1), 0);
+      const items = (s.inventory || [])
+        .filter((a) => a.status !== "not-found" && a.status !== "unavailable")
+        .map((a) =>
+          `<li>${esc(agentName(a.agent))} · ${status(a.status)}${a.events !== undefined ? " · " + fmt(a.events) + (a.events === 1 ? " record" : " records") : ""}</li>`,
         )
-          .filter((a) => a.status !== "not-found")
-          .map(
-            (a) =>
-              `<li>${esc(agentName(a.agent))} · ${status(a.status)}${a.events !== undefined ? " · " + fmt(a.events) + " records" : ""}</li>`,
-          )
-          .join("")}</ul></div>`,
-    )
-    .join(
-      "",
-    )}<p class="hint">${esc(timezone)} · 00:00 day boundary</p>${index.updatedAt ? `<small class="hint">Updated ${time(index.updatedAt)}</small>` : ""}</section></div>`;
+        .join("");
+      return `<div class="ai-source"><p><strong>${esc(s.name)}</strong><span>${status(s.status)}</span></p>
+        <small>Last synced: ${time(s.lastSuccess)}</small>
+        ${s.imported ? `<p class="hint">Export snapshot · Through ${esc(s.coverageTo || "Unknown")}</p>` : ""}
+        ${skipped ? `<p class="hint">${fmt(skipped)} unreadable ${skipped === 1 ? "record" : "records"} skipped</p>` : ""}
+        ${items ? `<ul>${items}</ul>` : ""}</div>`;
+    })
+    .join("")}<p class="hint">${esc(timezone)} · 00:00 day boundary</p>${index.updatedAt ? `<small class="hint">Updated ${time(index.updatedAt)}</small>` : ""}</section></div>`;
 }
 const urlAttr = esc;
 const CSS = `
 .ai-source p>span{flex:none;align-self:flex-start;max-width:48%;text-align:right;overflow-wrap:normal}
 .ai-stats{border-block:1px solid var(--rule)}.ai-metrics{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;padding:24px 0;font-family:var(--font-ui);font-variant-numeric:tabular-nums}.ai-metrics th,.ai-metrics td{text-align:right;vertical-align:baseline;padding:7px 0 7px 24px;white-space:nowrap;border:0;font-weight:400}.ai-metrics th:first-child{width:90px;text-align:left;padding-left:0;font-size:13px;color:var(--muted)}.ai-metrics thead th{font-size:13px;color:var(--muted);padding-top:0;padding-bottom:12px}.ai-metrics strong{font-weight:500;font-size:clamp(20px,2.2vw,28px);line-height:1.5;letter-spacing:-.5px;white-space:nowrap}.ai-metrics strong.ai-stat-long{font-size:18px}.ai-metrics .ai-subsets td{font-size:12px;color:var(--muted);padding-top:2px}.ai-sub-label{margin-right:8px}.ai-usage-meta{display:grid;grid-template-columns:repeat(var(--meta-count),minmax(0,1fr));gap:20px;list-style:none;margin:0;padding:20px 0;border-top:1px solid var(--rule);font-family:var(--font-ui)}.ai-usage-meta li{display:grid;gap:6px;white-space:nowrap;text-align:right}.ai-usage-meta span{font-size:12px;color:var(--muted)}.ai-usage-meta b{font-size:17px;line-height:1.5;font-weight:500;font-variant-numeric:tabular-nums}.ai-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}@media(max-width:900px){.ai-metrics{display:block;padding:8px 0 20px}.ai-metrics thead{display:none}.ai-metrics tbody{display:block}.ai-metrics tr{display:block;padding-top:16px}.ai-metrics tbody th:first-child{display:block;width:auto;padding:0 0 10px;font-size:13px}.ai-metrics td{display:flex;justify-content:space-between;gap:12px;padding:6px 0;align-items:baseline}.ai-metrics td:before{content:attr(data-label);font-size:13px;color:var(--muted);font-weight:400;letter-spacing:0}.ai-metrics strong{font-size:25px}.ai-metrics .ai-subsets{padding-top:8px}.ai-subsets th,.ai-subsets td:empty,.ai-sub-label{display:none!important}.ai-estimated{border-top:1px dashed var(--rule);margin-top:14px}.ai-usage-meta{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 12px;padding:18px 0}.ai-usage-meta li{text-align:left}}@media(max-width:600px){.ai-usage-meta{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:380px){.ai-metrics strong{font-size:21px}.ai-metrics strong.ai-stat-long{font-size:15px}}
 .ai-period-tabs{align-items:center;display:flex;justify-content:center;flex-wrap:wrap;gap:4px;margin:0 0 16px;font-family:var(--font-ui);font-size:14px}.ai-period-tabs a{padding:10px;min-height:44px;border-radius:8px}.ai-period-tabs a[aria-current]{background:var(--soft);font-weight:700}.ai-range{text-align:center;font-size:14px;color:var(--muted);margin:20px 0}.ai-day-nav a{display:flex;align-items:center;min-height:40px}.ai-day-nav>:first-child{justify-self:start}.ai-day-nav>:nth-child(2){justify-self:center}.ai-day-nav>:last-child{justify-self:end}.ai-picker{width:100%}.ai-picker input{text-align:center}.ai-period-select{flex:1;min-width:0;width:100%;border:0;border-bottom:1px dashed var(--border);border-radius:0;background:transparent;padding:10px 8px;text-align:center;font:inherit;color:inherit;color-scheme:light}.ai-review-update button{font-size:14px}.ai-log{max-width:900px;margin:auto;text-align:left}.ai-picker{margin:0 auto;max-width:560px}.ai-picker>label{text-align:center}.ai-day-nav{display:grid;grid-template-columns:1fr auto 1fr;max-width:560px;width:100%;margin-inline:auto;gap:12px;font-family:var(--font-ui);font-size:13px;margin:4px auto 20px}.ai-section{margin-top:32px}.ai-section h3{text-align:left;margin:0 0 16px;font-size:19px}.ai-review p,.ai-source,.ai-topics small{overflow-wrap:anywhere}.ai-review p{line-height:1.95;margin:0 0 12px}.ai-state{color:var(--muted);font-size:14px}.ai-log summary{cursor:pointer;min-height:44px;line-height:44px}.ai-log details summary::marker{color:var(--muted)}.ai-table-wrap{overflow-x:auto;max-width:100%;margin:8px 0 16px}.ai-table-wrap table{width:100%;font-family:var(--font-ui);font-size:12px;border-collapse:collapse;white-space:nowrap}.ai-table-wrap th,.ai-table-wrap td{padding:10px 12px;text-align:right;border-bottom:1px solid var(--rule);font-weight:400;font-variant-numeric:tabular-nums}.ai-table-wrap th:first-child{text-align:left;max-width:min(42vw,16rem);white-space:normal;overflow-wrap:anywhere}.ai-topics{padding:0;list-style:none}.ai-topics li{padding:16px 0;border-bottom:1px dashed var(--rule)}.ai-topic-head{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted);font-family:var(--font-ui);overflow-wrap:anywhere}.ai-topics p{margin:8px 0;font-size:15px;overflow-wrap:anywhere}.ai-topics small,.ai-sync small{font-size:12px;color:var(--muted)}.ai-source{padding:8px 0 12px;border-bottom:1px dashed var(--rule)}.ai-source p{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:14px}.ai-source p strong{font-weight:400}.ai-source ul{font-size:12px;color:var(--muted);margin:8px 0;padding-left:20px}.ai-sync>.hint{display:block;margin-top:16px}.ai-page{max-width:1000px}@media(max-width:600px){.ai-period-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;font-size:12px}.ai-period-tabs a{text-align:center;padding:10px 2px}.ai-day-nav{font-size:12px;gap:6px}.ai-picker .summary-controls{gap:8px}}
+.ai-table-wrap th:first-child{min-width:min(25vw,9rem);position:sticky;left:0;background:#fff}
+@media(max-width:600px){
+  .ai-table-wrap th,.ai-table-wrap td{padding:10px 5px}
+  .ai-table-wrap th:first-child{padding-left:0}
+  .ai-table-wrap thead th{white-space:normal;vertical-align:bottom}
+  .ai-table-wrap :is(th,td):last-child{padding-right:0}
+}
 `;
 module.exports = {
   render,
